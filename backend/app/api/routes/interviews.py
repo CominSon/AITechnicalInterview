@@ -509,6 +509,7 @@ async def generate_link(
 async def clone_for_candidate(
     interview_id: UUID,
     candidate_name: str | None = Form(None),
+    resume_filename: str | None = Form(None),
     resume: UploadFile | None = File(None),
     db: AsyncSession = Depends(get_db),
     _: str = Depends(require_admin),
@@ -524,22 +525,32 @@ async def clone_for_candidate(
         raise HTTPException(400, detail="Сначала подтвердите языки/навыки")
 
     resume_text: str | None = None
+    fname = (resume_filename or "").strip() or None
     if resume is not None:
         data = await resume.read()
+        fname = fname or (resume.filename or None)
         try:
             resume_text = doc_manager.extract_text(resume.filename or "resume.pdf", data)
         except ValueError as exc:
             raise HTTPException(400, detail=str(exc)) from exc
 
     name = (candidate_name or "").strip() or None
-    if not resume_text and not name:
+    if not resume_text and not name and not fname:
         raise HTTPException(400, detail="Укажите ФИО кандидата или загрузите резюме")
+
+    from app.services.candidate_name import resolve_candidate_name
+
+    resolved_name = resolve_candidate_name(
+        manual_name=name,
+        resume_text=resume_text,
+        resume_filename=fname,
+    )
 
     try:
         interview = await session_manager.clone_for_candidate(
             db,
             source,
-            candidate_name=name,
+            candidate_name=resolved_name or name,
             resume_text=resume_text,
         )
         await db.commit()

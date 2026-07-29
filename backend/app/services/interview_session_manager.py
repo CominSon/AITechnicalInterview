@@ -339,18 +339,18 @@ class InterviewSessionManager:
         await db.flush()
         await db.refresh(interview, attribute_names=["competencies"])
 
-        # Профиль резюме (LLM) — не блокируем пакетную генерацию ссылок.
-        # Имя уже задано вручную; полный профиль подтянется при входе кандидата / start.
-        if (interview.resume_text or "").strip() and not (manual_name or "").strip():
-            # Быстрый fallback имени: первая непустая строка резюме (без LLM)
-            for line in (interview.resume_text or "").splitlines():
-                tip = line.strip()
-                if 5 <= len(tip) <= 80 and not tip.lower().startswith(("опыт", "образование", "навык", "email", "тел")):
-                    result = await db.execute(select(Candidate).where(Candidate.id == candidate.id))
-                    cand = result.scalar_one_or_none()
-                    if cand and not (cand.name or "").strip():
-                        cand.name = tip[:255]
-                    break
+        from app.services.candidate_name import resolve_candidate_name
+
+        resolved = resolve_candidate_name(
+            manual_name=manual_name,
+            resume_text=interview.resume_text,
+            resume_filename=None,
+        )
+        if resolved:
+            result = await db.execute(select(Candidate).where(Candidate.id == candidate.id))
+            cand = result.scalar_one_or_none()
+            if cand:
+                cand.name = resolved
 
         await self._sync_sql_dialect(interview)
         await db.flush()

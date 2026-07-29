@@ -159,10 +159,19 @@ export const api = {
       60_000
     ),
 
-  cloneForCandidate: (sourceId: string, opts: { candidateName?: string; resume?: File }) => {
+  cloneForCandidate: (
+    sourceId: string,
+    opts: { candidateName?: string; resume?: File; resumeFilename?: string }
+  ) => {
     const fd = new FormData();
     if (opts.candidateName?.trim()) fd.append("candidate_name", opts.candidateName.trim());
-    if (opts.resume) fd.append("resume", opts.resume);
+    if (opts.resumeFilename?.trim()) fd.append("resume_filename", opts.resumeFilename.trim());
+    if (opts.resume) {
+      fd.append("resume", opts.resume);
+      if (!opts.resumeFilename?.trim() && opts.resume.name) {
+        fd.append("resume_filename", opts.resume.name);
+      }
+    }
     return request<Interview>(`/api/v1/interviews/${sourceId}/clone-for-candidate`, {
       method: "POST",
       body: fd,

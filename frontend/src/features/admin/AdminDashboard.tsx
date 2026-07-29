@@ -25,6 +25,7 @@ import {
   saveLastEmployerId,
 } from "./savedEmails";
 import { buildCandidateLink, isLocalAdminOrigin } from "../../utils/candidateLink";
+import { resolveCandidateDisplayName } from "./candidateDisplayName";
 import "./admin.css";
 
 const STEP_LABELS = ["Подразделение", "Документы", "Языки", "Формат", "Ссылки"];
@@ -53,10 +54,11 @@ function newCandidateDraft(): CandidateDraft {
 }
 
 function candidateLabel(c: CandidateDraft, index: number): string {
-  const name = c.name.trim();
-  if (name) return name;
-  if (c.resumeFile?.name) return c.resumeFile.name.replace(/\.[^.]+$/, "");
-  return `Кандидат ${index + 1}`;
+  return resolveCandidateDisplayName({
+    manualName: c.name,
+    resumeFileName: c.resumeFile?.name,
+    fallback: `Кандидат ${index + 1}`,
+  });
 }
 
 export default function AdminDashboard() {
@@ -311,10 +313,12 @@ export default function AdminDashboard() {
         if (i === 0) {
           const res = await api.generateLink(interviewId, origin);
           accessToken = res.access_token || accessToken;
-          const displayName =
-            res.candidate_name?.trim() ||
-            draft.name.trim() ||
-            (draft.resumeFile?.name ?? label);
+          const displayName = resolveCandidateDisplayName({
+            apiName: res.candidate_name,
+            manualName: draft.name,
+            resumeFileName: draft.resumeFile?.name,
+            fallback: label,
+          });
           results.push({
             key: draft.key,
             label: displayName,
@@ -327,15 +331,17 @@ export default function AdminDashboard() {
           const cloned = await api.cloneForCandidate(interview.id, {
             candidateName: draft.name.trim() || undefined,
             resume: draft.resumeFile ?? undefined,
+            resumeFilename: draft.resumeFile?.name,
           });
           interviewId = cloned.id;
           const res = await api.generateLink(interviewId, origin);
           accessToken = res.access_token || cloned.access_token;
-          const displayName =
-            res.candidate_name?.trim() ||
-            cloned.candidate_name?.trim() ||
-            draft.name.trim() ||
-            (draft.resumeFile?.name ?? label);
+          const displayName = resolveCandidateDisplayName({
+            apiName: res.candidate_name || cloned.candidate_name,
+            manualName: draft.name,
+            resumeFileName: draft.resumeFile?.name,
+            fallback: label,
+          });
           results.push({
             key: draft.key,
             label: displayName,
@@ -375,9 +381,23 @@ export default function AdminDashboard() {
   const copyText = async (text: string) => {
     try {
       await navigator.clipboard.writeText(text);
+      return true;
     } catch {
-      /* ignore */
+      return false;
     }
+  };
+
+  const formatLinksForHr = (rows: GeneratedLink[]) =>
+    rows.map((r) => `${r.label}\n${r.link}`).join("\n\n");
+
+  const copyAllLinksForHr = async () => {
+    if (!generatedLinks.length) return;
+    const ok = await copyText(formatLinksForHr(generatedLinks));
+    setLinkGenHint(
+      ok
+        ? `Скопирован список из ${generatedLinks.length} ссылок (ФИО + URL) — можно вставить в письмо HR.`
+        : "Не удалось скопировать в буфер — выделите текст вручную."
+    );
   };
 
   const updateCompetency = (index: number, field: keyof Competency, value: string | number) => {
@@ -448,9 +468,45 @@ export default function AdminDashboard() {
             />
             <div className="full-width">
               <label>Дополнительные email для отчётов (необязательно)</label>
+              {emailSuggestions.filter(
+                (e) =>
+                  e !== employerEmail.trim().toLowerCase() && !extraContactEmails.includes(e)
+              ).length > 0 && (
+                <select
+                  className="email-select"
+                  value=""
+                  onChange={(e) => {
+                    const picked = e.target.value.trim().toLowerCase();
+                    if (!picked) return;
+                    if (
+                      picked === employerEmail.trim().toLowerCase() ||
+                      extraContactEmails.includes(picked)
+                    ) {
+                      return;
+                    }
+                    setExtraContactEmails((list) => [...list, picked]);
+                    rememberEmailLocally(picked);
+                    setNewContactEmail("");
+                  }}
+                >
+                  <option value="">— Выбрать сохранённый email —</option>
+                  {emailSuggestions
+                    .filter(
+                      (e) =>
+                        e !== employerEmail.trim().toLowerCase() &&
+                        !extraContactEmails.includes(e)
+                    )
+                    .map((e) => (
+                      <option key={e} value={e}>
+                        {e}
+                      </option>
+                    ))}
+                </select>
+              )}
               <div className="email-chip-row">
                 <input
                   type="email"
+                  list="extra-email-suggestions"
                   value={newContactEmail}
                   placeholder="hr2@company.ru"
                   onChange={(e) => setNewContactEmail(e.target.value)}
@@ -461,6 +517,11 @@ export default function AdminDashboard() {
                     }
                   }}
                 />
+                <datalist id="extra-email-suggestions">
+                  {emailSuggestions.map((e) => (
+                    <option key={`extra-${e}`} value={e} />
+                  ))}
+                </datalist>
                 <button type="button" className="btn-secondary" onClick={addExtraContactEmail}>
                   Добавить
                 </button>
@@ -485,7 +546,7 @@ export default function AdminDashboard() {
               </ul>
               <p className="hint">
                 Отчёт уйдёт только на email из списка выше (основной + добавленные). Подсказки из
-                прошлых интервью видны в выпадающем списке, но сами по себе в рассылку не попадают.
+                прошлых интервью — в выпадающем списке выше и при вводе.
               </p>
             </div>
           </div>
@@ -820,6 +881,15 @@ export default function AdminDashboard() {
           </div>
           {generatedLinks.length > 0 && (
             <div className="links-table-wrap">
+              <div className="links-toolbar">
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={() => void copyAllLinksForHr()}
+                >
+                  Скопировать весь список для HR
+                </button>
+              </div>
               <table className="links-table">
                 <thead>
                   <tr>
@@ -845,7 +915,7 @@ export default function AdminDashboard() {
                         <button
                           type="button"
                           className="btn-secondary"
-                          onClick={() => void copyText(row.link)}
+                          onClick={() => void copyText(`${row.label}\n${row.link}`)}
                         >
                           Копировать
                         </button>
@@ -854,6 +924,9 @@ export default function AdminDashboard() {
                   ))}
                 </tbody>
               </table>
+              <pre className="links-hr-preview" aria-label="Список для HR">
+                {formatLinksForHr(generatedLinks)}
+              </pre>
             </div>
           )}
         </section>

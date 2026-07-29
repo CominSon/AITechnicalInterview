@@ -191,7 +191,9 @@ class InterviewSessionManager:
         resume = (interview.resume_text or "").strip()
         if not resume:
             return None
-        skills = [c.skill for c in interview.competencies]
+        # Не трогаем relationship через lazy-load (MissingGreenlet в async)
+        await db.refresh(interview, attribute_names=["competencies"])
+        skills = [c.skill for c in list(interview.competencies or [])]
         await runtime_debug_trace(db, interview, "resume_profile_llm_start")
         try:
             profile = await asyncio.wait_for(
@@ -334,12 +336,21 @@ class InterviewSessionManager:
                     confirmed=True,
                 )
             )
+        await db.flush()
+        await db.refresh(interview, attribute_names=["competencies"])
 
-        if (interview.resume_text or "").strip():
-            try:
-                await self.ensure_resume_profile(db, interview)
-            except Exception:
-                logger.exception("clone resume profile failed interview=%s", interview.id)
+        # Профиль резюме (LLM) — не блокируем пакетную генерацию ссылок.
+        # Имя уже задано вручную; полный профиль подтянется при входе кандидата / start.
+        if (interview.resume_text or "").strip() and not (manual_name or "").strip():
+            # Быстрый fallback имени: первая непустая строка резюме (без LLM)
+            for line in (interview.resume_text or "").splitlines():
+                tip = line.strip()
+                if 5 <= len(tip) <= 80 and not tip.lower().startswith(("опыт", "образование", "навык", "email", "тел")):
+                    result = await db.execute(select(Candidate).where(Candidate.id == candidate.id))
+                    cand = result.scalar_one_or_none()
+                    if cand and not (cand.name or "").strip():
+                        cand.name = tip[:255]
+                    break
 
         await self._sync_sql_dialect(interview)
         await db.flush()

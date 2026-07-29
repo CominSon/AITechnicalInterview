@@ -519,7 +519,8 @@ async def clone_for_candidate(
         raise HTTPException(404, "Interview not found")
     if not (source.job_description_text or "").strip():
         raise HTTPException(400, detail="У исходного интервью нет текста вакансии")
-    if not source.competencies:
+    # competencies уже подгружены через selectinload в get_interview
+    if not list(source.competencies or []):
         raise HTTPException(400, detail="Сначала подтвердите языки/навыки")
 
     resume_text: str | None = None
@@ -534,13 +535,18 @@ async def clone_for_candidate(
     if not resume_text and not name:
         raise HTTPException(400, detail="Укажите ФИО кандидата или загрузите резюме")
 
-    interview = await session_manager.clone_for_candidate(
-        db,
-        source,
-        candidate_name=name,
-        resume_text=resume_text,
-    )
-    await db.commit()
+    try:
+        interview = await session_manager.clone_for_candidate(
+            db,
+            source,
+            candidate_name=name,
+            resume_text=resume_text,
+        )
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        logger.exception("clone-for-candidate failed source=%s", interview_id)
+        raise HTTPException(500, detail="Не удалось создать интервью для кандидата") from None
     return await interview_to_response(db, interview)
 
 

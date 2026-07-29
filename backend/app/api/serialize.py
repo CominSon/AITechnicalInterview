@@ -40,8 +40,8 @@ async def interview_to_response(
     warmup_quiz: list | None = None,
 ) -> InterviewResponse:
     await db.refresh(interview)
-    # competencies: подгрузить без lazy-load в sync-контексте
-    await db.refresh(interview, attribute_names=["competencies"])
+    # competencies + candidate: без lazy-load в sync-контексте (MissingGreenlet)
+    await db.refresh(interview, attribute_names=["competencies", "candidate"])
     competencies = [
         CompetencyItem(skill=c.skill, level=c.level, weight=c.weight, source=c.source)
         for c in list(interview.competencies)

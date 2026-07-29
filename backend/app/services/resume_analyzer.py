@@ -17,8 +17,19 @@ def get_resume_profile(interview) -> dict[str, Any] | None:
 
 
 def candidate_display_name(interview) -> str:
-    """ФИО для отчётов: Candidate.name или из профиля резюме."""
-    cand = getattr(interview, "candidate", None)
+    """ФИО для отчётов: Candidate.name или из профиля резюме.
+
+    Не делает lazy-load relationship (безопасно в async без greenlet).
+    """
+    cand = None
+    try:
+        from sqlalchemy import inspect as sa_inspect
+
+        state = sa_inspect(interview)
+        if "candidate" not in state.unloaded:
+            cand = interview.candidate
+    except Exception:
+        cand = getattr(interview, "__dict__", {}).get("candidate")
     if cand is not None:
         name = (getattr(cand, "name", None) or "").strip()
         if name:

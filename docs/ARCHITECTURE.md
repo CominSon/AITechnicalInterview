@@ -15,19 +15,20 @@
 ┌─────────────────────────────────────────────────────────────────────────────┐
 │                    FastAPI (монолит MVP, один процесс)                       │
 │  REST │ WS Hub │ InterviewSession │ EditorSync │ Recording │ DeepSeek       │
-│  STT (whisper) │ TTS (edge-tts)                                              │
+│  STT / TTS (Yandex | whisper/edge) │ Code runner (Python, SQL)             │
 └───────────────────────────────────┬─────────────────────────────────────────┘
                                     ▼
-                          ┌──────────────────┐
-                          │   PostgreSQL     │
-                          └──────────────────┘
+              ┌──────────────────┐     ┌──────────────────────┐
+              │ SQLite / Postgres│     │ PostgreSQL code_runner│
+              │ интервью, отчёты │     │ схемы SQL-сессий     │
+              └──────────────────┘     └──────────────────────┘
 ```
 
 **Принципы MVP:**
-- Один backend, одна БД, без Kubernetes/Redis/microservices
+- Один backend, без Kubernetes/Redis/microservices
 - AI реагирует **только** после «Ответить» / «Отправить код»
 - Редактор: последовательные операции по WebSocket (готовность к CRDT)
-- Код **не исполняется** — только статический анализ через LLM
+- Python и SQL можно прогнать из редактора; остальные языки оценивает LLM текстом
 
 ---
 
@@ -51,6 +52,7 @@
 | `TextNormalizer` | Очистка и нормализация текста |
 | `DocumentAnalysisManager` | LLM-анализ документов |
 | `TemplateManager` | Шаблоны интервью |
+| `code_runner` | Прогон Python (subprocess) и SQL (схема на интервью) |
 
 ---
 
@@ -100,10 +102,22 @@ CREATED → DOCUMENTS_UPLOADED → COMPETENCIES_CONFIRMED → FORMAT_SELECTED
 
 ## 7. STT / TTS
 
-- **TTS:** текст AI → edge-tts → MP3 → воспроизведение в браузере  
-- **STT:** аудио с «Ответить» → faster-whisper → текст  
+- **TTS:** текст AI → Yandex SpeechKit / edge-tts / Silero → MP3 → воспроизведение в браузере  
+- **STT:** аудио с «Ответить» → Yandex SpeechKit / faster-whisper / OpenAI Whisper → текст  
 
 Порядок: **сначала текст в чате, затем голос**.
+
+На текущем VPS включены Yandex STT и Yandex TTS.
+
+---
+
+## 7.1 Прогон кода
+
+- Кнопка запуска только для `python` и `sql`
+- Исполняется выделенный фрагмент
+- Python: отдельный процесс, таймаут, лимит запусков
+- SQL: отдельная БД PostgreSQL, схема на всё интервью, удаление после завершения
+- Диалекты вроде Greenplum исполняются в PostgreSQL
 
 ---
 
@@ -122,7 +136,8 @@ Upload → парсер → нормализация → LLM → предлож�
 
 ---
 
-## 10. VPS (будущее)
+## 10. VPS
 
-Compose + Caddy + TLS; записи в S3; опционально GPU для whisper.  
-Горизонтальное масштабирование — после роста нагрузки, не для MVP.
+Текущий прод: nginx + TLS, uvicorn на `127.0.0.1:8000`, SQLite для интервью, PostgreSQL только для SQL runner, записи на диске VPS. Домен: `aiinterviewmvp.ru`.
+
+Дальше по желанию: больше RAM/CPU, вынести записи в S3, несколько реплик API.

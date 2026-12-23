@@ -39,6 +39,8 @@ class RecordingManager:
         async with aiofiles.open(path, mode) as f:
             await f.write(data)
 
+        # Метаданные в SQLite — не на каждый чанк: снижает contention с submit-answer.
+        touch_db = chunk_index < 2 or chunk_index % 10 == 0
         result = await db.execute(
             select(RecordingMetadata).where(
                 RecordingMetadata.interview_id == interview_id,
@@ -51,9 +53,13 @@ class RecordingManager:
                 interview_id=interview_id,
                 stream_type=stream_type,
                 file_path=str(path),
-                chunk_count=1,
+                chunk_count=chunk_index + 1,
             )
             db.add(meta)
-        else:
+        elif touch_db:
             meta.chunk_count = chunk_index + 1
+        else:
+            # Без UPDATE — только файл на диске; chunk_count подтянется следующим touch.
+            meta.chunk_count = max(meta.chunk_count or 0, chunk_index + 1)
+            db.expunge(meta)
         return meta

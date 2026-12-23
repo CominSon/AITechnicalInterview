@@ -301,6 +301,44 @@ export const api = {
       audio_ready?: boolean;
     }>(`/api/v1/interviews/${id}/complete`, { method: "POST" }),
 
+  runCode: (
+    id: string,
+    body: { code?: string; language?: string },
+    timeoutMs = 30_000
+  ) =>
+    request<{
+      ok: boolean;
+      language: string;
+      kind: string;
+      stdout: string;
+      stderr: string;
+      duration_ms: number;
+      error_code?: string | null;
+      exit_code?: number | null;
+      tables?: {
+        columns: string[];
+        rows: unknown[][];
+        row_count: number;
+        truncated?: boolean;
+      }[];
+      dialect_note?: string | null;
+    }>(
+      `/api/v1/interviews/${id}/run-code`,
+      { method: "POST", body: JSON.stringify(body) },
+      timeoutMs
+    ),
+
+  getRunCapabilities: (id: string) =>
+    request<{
+      enabled: boolean;
+      runnable: boolean;
+      language?: string | null;
+      supported_languages: string[];
+      sql_available: boolean;
+      python_available: boolean;
+      note?: string;
+    }>(`/api/v1/interviews/${id}/run-capabilities`, undefined, 8_000),
+
   getReport: (id: string) => request(`/api/v1/interviews/${id}/report`),
 
   createTemplate: (data: Record<string, unknown>) =>

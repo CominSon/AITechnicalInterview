@@ -25,6 +25,9 @@ from app.schemas.interview import (
     InterviewResponse,
     MediaStatusUpdate,
     ReportResponse,
+    RunCodeRequest,
+    RunCodeResponse,
+    RunCodeTable,
     SubmitAnswerRequest,
     WarmupQuizAnswerRequest,
 )
@@ -775,6 +778,71 @@ async def get_runtime_debug(interview_id: UUID, db: AsyncSession = Depends(get_d
     return build_runtime_debug_snapshot(interview, transcript_count=int(tx_count or 0))
 
 
+@router.get("/{interview_id}/run-capabilities")
+async def get_run_capabilities(interview_id: UUID, db: AsyncSession = Depends(get_db)):
+    interview = await session_manager.get_interview(db, interview_id)
+    if not interview:
+        raise HTTPException(404, "Interview not found")
+    from app.services.code_runner import capabilities_payload
+    from app.services.sql_dialect import get_interview_sql_dialect
+
+    return capabilities_payload(
+        interview.editor_language,
+        sql_dialect=get_interview_sql_dialect(interview),
+    )
+
+
+@router.post("/{interview_id}/run-code", response_model=RunCodeResponse)
+async def run_editor_code(
+    interview_id: UUID,
+    data: RunCodeRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    interview = await session_manager.get_interview(db, interview_id)
+    if not interview:
+        raise HTTPException(404, "Interview not found")
+    if interview.status in (
+        InterviewStatus.COMPLETING.value,
+        InterviewStatus.COMPLETED.value,
+        InterviewStatus.REPORT_READY.value,
+    ):
+        raise HTTPException(400, detail="Интервью уже завершено")
+
+    from app.services.code_runner import execute_editor_code
+    from app.services.sql_dialect import get_interview_sql_dialect
+
+    language = (data.language or interview.editor_language or "python").strip()
+    code = data.code if data.code is not None else (interview.editor_content or "")
+    result = await execute_editor_code(
+        interview_id=interview_id,
+        language=language,
+        code=code,
+        sql_dialect=get_interview_sql_dialect(interview),
+    )
+    tables = [
+        RunCodeTable(
+            columns=t.get("columns") or [],
+            rows=t.get("rows") or [],
+            row_count=int(t.get("row_count") or 0),
+            truncated=bool(t.get("truncated")),
+        )
+        for t in (result.tables or [])
+        if isinstance(t, dict)
+    ]
+    return RunCodeResponse(
+        ok=result.ok,
+        language=result.language,
+        kind=result.kind,
+        stdout=result.stdout,
+        stderr=result.stderr,
+        duration_ms=result.duration_ms,
+        error_code=result.error_code,
+        exit_code=result.exit_code,
+        tables=tables,
+        dialect_note=result.dialect_note,
+    )
+
+
 @router.post("/{interview_id}/submit-answer")
 async def submit_answer(
     interview_id: UUID,
@@ -1045,9 +1113,11 @@ async def download_recording(
         raise HTTPException(404, "Interview not found")
 
     if stream_type == "montage":
+        from app.services.interview_montage_service import mp4_looks_complete
+
         path = recording_manager.montage_path(interview_id)
-        if not path.is_file() or path.stat().st_size == 0:
-            raise HTTPException(404, "Итоговое видео ещё не готово")
+        if not mp4_looks_complete(path):
+            raise HTTPException(404, "Итоговое видео ещё не готово или файл повреждён")
         return FileResponse(
             path,
             media_type="video/mp4",

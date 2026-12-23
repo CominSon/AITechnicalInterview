@@ -32,9 +32,10 @@ docker compose up --build
 
 - **Admin UI** — вакансия/резюме (PDF, DOCX), компетенции, формат интервью, ссылка кандидату
 - **Interview Room** — камера, микрофон, экран (обязательны), Monaco, чат AI, «Ответить» / «Отправить код»
-- **AI** — DeepSeek (или mock без ключа), TTS (edge-tts), STT (faster-whisper)
+- **AI** — DeepSeek (или mock без ключа); голос: Yandex SpeechKit, edge-tts или локальный Whisper/Silero
 - **Редактор** — синхронизация кода по WebSocket, timeline изменений
-- **Запись** — чанки MediaRecorder на сервер
+- **Прогон кода** — Python и SQL (PostgreSQL) по выделенному фрагменту; остальные языки только через LLM
+- **Запись** — чанки MediaRecorder на сервер, монтаж экрана и камеры в MP4
 
 ---
 
@@ -56,10 +57,13 @@ docker compose up --build
 
 ## Стек
 
-- Backend: Python, FastAPI, WebSocket, PostgreSQL  
+- Backend: Python, FastAPI, WebSocket  
+- Основная БД: SQLite локально и на текущем VPS; PostgreSQL — для docker compose и SQL-прогона  
 - Frontend: React, TypeScript, Monaco Editor  
 - AI: DeepSeek API  
-- Голос: faster-whisper, edge-tts  
+- Голос: Yandex SpeechKit / edge-tts / faster-whisper  
+
+Прод: [https://aiinterviewmvp.ru](https://aiinterviewmvp.ru)  
 
 ---
 

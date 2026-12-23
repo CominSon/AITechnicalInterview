@@ -3,6 +3,7 @@
 ```
 AITechnicalInterview/
 ├── docker-compose.yml      # Локальный запуск: postgres + backend + frontend
+├── deploy/                 # SQL init для БД code_runner
 ├── .env.example            # Шаблон переменных (скопировать в .env)
 ├── README.md
 ├── scripts/

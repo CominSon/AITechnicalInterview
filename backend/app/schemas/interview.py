@@ -47,6 +47,31 @@ class SubmitAnswerRequest(BaseModel):
     editor_content: str | None = None
 
 
+class RunCodeRequest(BaseModel):
+    code: str | None = None
+    language: str | None = None
+
+
+class RunCodeTable(BaseModel):
+    columns: list[str] = Field(default_factory=list)
+    rows: list[list] = Field(default_factory=list)
+    row_count: int = 0
+    truncated: bool = False
+
+
+class RunCodeResponse(BaseModel):
+    ok: bool
+    language: str
+    kind: str
+    stdout: str = ""
+    stderr: str = ""
+    duration_ms: int = 0
+    error_code: str | None = None
+    exit_code: int | None = None
+    tables: list[RunCodeTable] = Field(default_factory=list)
+    dialect_note: str | None = None
+
+
 class TranscriptItem(BaseModel):
     speaker: str
     text: str

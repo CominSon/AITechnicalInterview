@@ -13,6 +13,7 @@ services:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - ./deploy/postgres-init-code-runner.sql:/docker-entrypoint-initdb.d/02-code-runner.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U interview -d ai_interview"]
       interval: 5s

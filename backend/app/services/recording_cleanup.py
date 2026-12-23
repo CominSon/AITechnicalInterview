@@ -13,6 +13,13 @@ KEEP_STREAMS = frozenset({"camera", "screen", "microphone", "audio"})
 
 def cleanup_after_interview(interview_id: UUID) -> None:
     """Удалить TTS этого интервью; оставить camera/screen webm и данные в БД."""
+    try:
+        from app.services.code_runner.service import cleanup_interview_code_runner
+
+        cleanup_interview_code_runner(interview_id)
+    except Exception:
+        logger.exception("code_runner cleanup failed interview=%s", interview_id)
+
     settings = get_settings()
     base = Path(settings.recordings_dir)
     interview_dir = base / str(interview_id)

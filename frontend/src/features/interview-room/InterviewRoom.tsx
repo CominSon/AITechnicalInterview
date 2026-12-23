@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { useParams } from "react-router-dom";
-import MonacoWorkspace, { EditorDecoration } from "../../editor/MonacoWorkspace";
+import MonacoWorkspace, { EditorDecoration, MonacoWorkspaceHandle } from "../../editor/MonacoWorkspace";
 import { api, Interview, TranscriptItem, WarmupQuizQuestion } from "../../services/api";
 import { AudioMixer, createAudioMixer } from "../../services/audioMixer";
 import {
@@ -34,6 +34,7 @@ import {
   sanitizeSttDisplay,
   wantsEndInterview,
 } from "./interviewUi";
+import { isRunnableEditorLanguage } from "./runnableLanguages";
 import "./interview-room.css";
 
 const ACTIVE_STATUSES = new Set(["active", "paused"]);
@@ -156,6 +157,42 @@ export default function InterviewRoom() {
   const [quizWait, setQuizWait] = useState<QuizWaitState | null>(null);
   const [micCheckPending, setMicCheckPending] = useState(false);
   const [micCheckOk, setMicCheckOk] = useState(false);
+  const [codeRunning, setCodeRunning] = useState(false);
+  const monacoRef = useRef<MonacoWorkspaceHandle | null>(null);
+  const workspaceRef = useRef<HTMLDivElement | null>(null);
+  const [editorPanePx, setEditorPanePxState] = useState(() => {
+    try {
+      const raw = localStorage.getItem("interview_editor_pane_px");
+      const n = raw ? Number(raw) : NaN;
+      if (Number.isFinite(n) && n >= 140 && n <= 900) return n;
+    } catch {
+      /* ignore */
+    }
+    return 280;
+  });
+  const editorPanePxRef = useRef(editorPanePx);
+  const setEditorPanePx = (next: number | ((prev: number) => number)) => {
+    setEditorPanePxState((prev) => {
+      const value = typeof next === "function" ? next(prev) : next;
+      editorPanePxRef.current = value;
+      return value;
+    });
+  };
+  const splitDragRef = useRef<{ startY: number; startH: number } | null>(null);
+  const [runOutput, setRunOutput] = useState<{
+    ok: boolean;
+    stdout: string;
+    stderr: string;
+    duration_ms: number;
+    dialect_note?: string | null;
+    selection_only?: boolean;
+    tables?: {
+      columns: string[];
+      rows: unknown[][];
+      row_count: number;
+      truncated?: boolean;
+    }[];
+  } | null>(null);
   const [micCheckSuccessHold, setMicCheckSuccessHold] = useState(false);
   const [pendingOpening, setPendingOpening] = useState(false);
 
@@ -912,6 +949,85 @@ export default function InterviewRoom() {
     }
   };
 
+  const canRunCode = isRunnableEditorLanguage(language) && !sessionEnded;
+
+  const persistEditorPanePx = (px: number) => {
+    try {
+      localStorage.setItem("interview_editor_pane_px", String(px));
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const onSplitPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    splitDragRef.current = { startY: e.clientY, startH: editorPanePx };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const onSplitPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = splitDragRef.current;
+    if (!drag) return;
+    const workspaceH = workspaceRef.current?.clientHeight ?? 520;
+    const minEditor = 120;
+    const minConsole = 96;
+    const maxEditor = Math.max(minEditor, workspaceH - minConsole - 8);
+    const next = Math.min(maxEditor, Math.max(minEditor, drag.startH + (e.clientY - drag.startY)));
+    setEditorPanePx(next);
+  };
+
+  const onSplitPointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!splitDragRef.current) return;
+    splitDragRef.current = null;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      /* ignore */
+    }
+    persistEditorPanePx(editorPanePxRef.current);
+  };
+
+  const handleRunCode = async () => {
+    if (!interview || !canRunCode || codeRunning) return;
+    const selected = (monacoRef.current?.getSelectedText() || "").trim();
+    if (!selected) {
+      setRunOutput({
+        ok: false,
+        stdout: "",
+        stderr:
+          "Выделите фрагмент кода в редакторе — запускается только выделение, не весь файл.",
+        duration_ms: 0,
+        selection_only: true,
+      });
+      monacoRef.current?.focus();
+      return;
+    }
+    setCodeRunning(true);
+    setRunOutput(null);
+    try {
+      const res = await api.runCode(interview.id, { code: selected, language }, 30_000);
+      setRunOutput({
+        ok: res.ok,
+        stdout: res.stdout || "",
+        stderr: res.stderr || "",
+        duration_ms: res.duration_ms,
+        dialect_note: res.dialect_note,
+        tables: res.tables,
+        selection_only: true,
+      });
+    } catch (e) {
+      setRunOutput({
+        ok: false,
+        stdout: "",
+        stderr: e instanceof Error ? e.message : String(e),
+        duration_ms: 0,
+        selection_only: true,
+      });
+    } finally {
+      setCodeRunning(false);
+    }
+  };
+
   const sendAnswerToAgent = async (voiceText: string) => {
     if (!interview) return;
     setAudioWait({ title: "Обработка ответа", phase: "Формируем ответ и синтез речи…" });
@@ -1397,30 +1513,172 @@ export default function InterviewRoom() {
         </aside>
 
         <main className="editor-panel">
-          <p className="hint editor-lang-hint">
-            Язык редактора: <strong>{language}</strong>
-            {interview.sql_dialect && (
+          <div className="editor-toolbar">
+            <div className="editor-toolbar-text">
+              <p className="hint editor-lang-hint">
+                Язык редактора: <strong>{language}</strong>
+                {interview.sql_dialect && (
+                  <>
+                    {" "}
+                    · Диалект SQL: <strong>{interview.sql_dialect}</strong>
+                  </>
+                )}
+                {interview.competencies?.length
+                  ? ` (основной язык из вакансии: ${
+                      [...interview.competencies].sort((a, b) => b.weight - a.weight)[0]?.skill
+                    })`
+                  : ""}
+              </p>
+              {canRunCode && (
+                <p className="hint run-select-hint">
+                  ▶ Запускается <strong>только выделенный</strong> фрагмент. Для SQL таблицы и данные
+                  сохраняются <strong>в рамках этого интервью</strong> (между запусками) и удаляются после
+                  завершения. Лимит объёма сессии ограничен.
+                </p>
+              )}
+            </div>
+            {canRunCode && (
+              <button
+                type="button"
+                className="btn-secondary run-code-btn"
+                disabled={codeRunning}
+                onClick={() => void handleRunCode()}
+                title="Запустить выделенный фрагмент (Python / PostgreSQL)"
+              >
+                {codeRunning ? "Выполняется…" : "▶ Запустить выделение"}
+              </button>
+            )}
+          </div>
+          <div
+            className={`editor-workspace ${canRunCode ? "editor-workspace--split" : ""}`}
+            ref={workspaceRef}
+          >
+            <div
+              className="monaco-host"
+              style={canRunCode ? { height: editorPanePx, flex: "0 0 auto" } : undefined}
+            >
+              <MonacoWorkspace
+                ref={monacoRef}
+                key={editorRevision}
+                language={language}
+                value={code}
+                onChange={setCode}
+                decorations={decorations}
+                onCursorMove={(line, column) =>
+                  wsRef.current?.send({ type: "cursor_move", position: { line, column } })
+                }
+              />
+            </div>
+            {canRunCode && (
               <>
-                {" "}
-                · Диалект SQL: <strong>{interview.sql_dialect}</strong>
+                <div
+                  className="editor-split"
+                  role="separator"
+                  aria-orientation="horizontal"
+                  aria-label="Изменить размер редактора и результата"
+                  title="Потяните, чтобы изменить высоту редактора / результата"
+                  onPointerDown={onSplitPointerDown}
+                  onPointerMove={onSplitPointerMove}
+                  onPointerUp={onSplitPointerUp}
+                  onPointerCancel={onSplitPointerUp}
+                >
+                  <span className="editor-split-grip" />
+                </div>
+                <div
+                  className={`run-console ${
+                    runOutput ? (runOutput.ok ? "run-console--ok" : "run-console--err") : ""
+                  }`}
+                >
+                  <div className="run-console-header">
+                    <strong>Результат запуска</strong>
+                    {runOutput ? (
+                      <span>
+                        {runOutput.ok ? "успех" : "ошибка"}
+                        {runOutput.duration_ms ? ` · ${runOutput.duration_ms} мс` : ""}
+                        {runOutput.selection_only ? " · выделение" : ""}
+                      </span>
+                    ) : (
+                      <span>выделите код выше и нажмите «Запустить выделение»</span>
+                    )}
+                    <div className="run-console-actions">
+                      <button
+                        type="button"
+                        className="run-console-size-btn"
+                        title="Больше места результату"
+                        onClick={() =>
+                          setEditorPanePx((h) => {
+                            const next = Math.max(120, h - 80);
+                            persistEditorPanePx(next);
+                            return next;
+                          })
+                        }
+                      >
+                        ▲ рез.
+                      </button>
+                      <button
+                        type="button"
+                        className="run-console-size-btn"
+                        title="Больше места редактору"
+                        onClick={() =>
+                          setEditorPanePx((h) => {
+                            const next = Math.min(720, h + 80);
+                            persistEditorPanePx(next);
+                            return next;
+                          })
+                        }
+                      >
+                        ▼ ред.
+                      </button>
+                      {runOutput && (
+                        <button
+                          type="button"
+                          className="run-console-close"
+                          onClick={() => setRunOutput(null)}
+                          title="Очистить вывод"
+                        >
+                          ✕
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="run-console-body">
+                    {runOutput?.dialect_note && (
+                      <p className="hint run-console-note">{runOutput.dialect_note}</p>
+                    )}
+                    {runOutput?.stdout && <pre className="run-output-pre">{runOutput.stdout}</pre>}
+                    {runOutput?.stderr && (
+                      <pre className="run-output-pre run-output-pre--err">{runOutput.stderr}</pre>
+                    )}
+                    {runOutput?.tables?.map((table, ti) => (
+                      <div key={ti} className="run-output-table-wrap">
+                        <table className="run-output-table">
+                          <thead>
+                            <tr>
+                              {table.columns.map((col) => (
+                                <th key={col}>{col}</th>
+                              ))}
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {table.rows.map((row, ri) => (
+                              <tr key={ri}>
+                                {row.map((cell, ci) => (
+                                  <td key={ci}>
+                                    {cell === null || cell === undefined ? "NULL" : String(cell)}
+                                  </td>
+                                ))}
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                        {table.truncated && <p className="hint">Показаны первые строки результата.</p>}
+                      </div>
+                    ))}
+                  </div>
+                </div>
               </>
             )}
-            {interview.competencies?.length
-              ? ` (основной язык из вакансии: ${
-                  [...interview.competencies].sort((a, b) => b.weight - a.weight)[0]?.skill
-                })`
-              : ""}
-          </p>
-          <MonacoWorkspace
-            key={editorRevision}
-            language={language}
-            value={code}
-            onChange={setCode}
-            decorations={decorations}
-            onCursorMove={(line, column) =>
-              wsRef.current?.send({ type: "cursor_move", position: { line, column } })
-            }
-          />
+          </div>
           {!started && (
             <p className="hint action-hint">Сначала нажмите «Начать интервью». Кнопка «Ответить» — в шапке.</p>
           )}

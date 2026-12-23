@@ -114,6 +114,18 @@ class Settings(BaseSettings):
     # Текст в первом письме: «видео примерно через N часов»
     montage_email_delay_hours: int = 2
 
+    # Прогон кода из редактора (Python + SQL/PostgreSQL)
+    code_runner_enabled: bool = True
+    code_runner_timeout_sec: float = 8.0
+    code_runner_cooldown_sec: float = 0.8
+    code_runner_max_runs_per_interview: int = 80
+    code_runner_max_code_chars: int = 50_000
+    # Пусто: если DATABASE_URL уже PostgreSQL — используем его; иначе SQL недоступен
+    code_runner_database_url: str = ""
+    code_runner_python_bin: str = ""
+    # Лимит размера SQL-схемы одного интервью (МБ), чтобы не забить диск
+    code_runner_max_schema_mb: float = 32.0
+
     @field_validator("smtp_password", mode="before")
     @classmethod
     def _strip_smtp_password(cls, v: object) -> object:

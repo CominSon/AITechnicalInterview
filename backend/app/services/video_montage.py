@@ -11,11 +11,15 @@ from uuid import UUID
 
 logger = logging.getLogger(__name__)
 
-OUTPUT_W = 1920
-OUTPUT_H = 1080
+# 1280×720 + 1 поток: на VPS ~2 GiB без swap 1920×1080 съедал ~1.5 GiB и ловил OOM-kill.
+OUTPUT_W = 1280
+OUTPUT_H = 720
 LEFT_W = OUTPUT_W // 2
 RIGHT_W = OUTPUT_W - LEFT_W
-OUTPUT_FPS = 25
+OUTPUT_FPS = 15
+FFMPEG_THREADS = 1
+FFMPEG_PRESET = "ultrafast"
+FFMPEG_CRF = "28"
 
 
 @dataclass
@@ -222,7 +226,7 @@ def build_montage(
     work_dir: Path | None = None,
     max_duration_sec: float | None = None,
 ) -> Path:
-    """Собрать MP4 1920×1080: слева вся демонстрация экрана, справа камера, звук — микрофон."""
+    """Собрать MP4: слева демонстрация экрана, справа камера, звук — микрофон."""
     _ = work_dir  # зарезервировано для совместимости вызовов
     ffmpeg = resolve_ffmpeg()
     if not inputs.screen.is_file():
@@ -231,6 +235,12 @@ def build_montage(
         raise FileNotFoundError(f"Нет записи камеры: {inputs.camera}")
 
     output.parent.mkdir(parents=True, exist_ok=True)
+    # Не оставляем прошлый обрезок — иначе письмо/скачивание могут отдать «пустое» видео.
+    if output.is_file():
+        try:
+            output.unlink()
+        except OSError:
+            pass
 
     duration = min(
         _probe_duration(ffmpeg, inputs.screen),
@@ -289,12 +299,16 @@ def build_montage(
     cmd.extend(
         [
             "-shortest",
+            "-threads",
+            str(FFMPEG_THREADS),
+            "-filter_threads",
+            str(FFMPEG_THREADS),
             "-c:v",
             "libx264",
             "-preset",
-            "veryfast",
+            FFMPEG_PRESET,
             "-crf",
-            "23",
+            FFMPEG_CRF,
             "-r",
             str(OUTPUT_FPS),
             "-vsync",
@@ -309,11 +323,16 @@ def build_montage(
 
     try:
         _run_ffmpeg_with_progress(cmd, duration, output)
-    except subprocess.CalledProcessError as exc:
+    except (subprocess.CalledProcessError, OSError) as exc:
         err_hint = ""
-        if output.is_file() and output.stat().st_size > 10_000:
-            err_hint = f"\nЧастичный файл: {output} ({output.stat().st_size} байт)"
-        raise RuntimeError(f"ffmpeg montage failed (code {exc.returncode}){err_hint}") from exc
+        if output.is_file():
+            err_hint = f"\nЧастичный файл удалён: {output} ({output.stat().st_size} байт)"
+            try:
+                output.unlink()
+            except OSError:
+                pass
+        code = getattr(exc, "returncode", "?")
+        raise RuntimeError(f"ffmpeg montage failed (code {code}){err_hint}") from exc
     logger.info("Montage saved: %s", output)
     return output
 

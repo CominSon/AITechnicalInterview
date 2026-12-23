@@ -85,6 +85,14 @@ Multipart: `job_description`, `resume` (pdf, docx, doc)
 { "answer_type": "voice | code", "text": "..." }
 ```
 
+### `GET /interviews/{id}/run-capabilities` — можно ли запускать код текущего языка
+
+### `POST /interviews/{id}/run-code`
+```json
+{ "language": "python | sql", "code": "print(1)" }
+```
+Прогон Python или SQL. Для SQL таблицы живут до конца интервью.
+
 ### `POST /interviews/{id}/stt` — файл audio/webm → `{ "text": "..." }`
 
 ### `GET /interviews/{id}/tts?text=...` — аудио MP3

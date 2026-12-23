@@ -23,3 +23,5 @@ edge-tts>=6.1.0
 # Монтаж видео (встроенный ffmpeg)
 imageio-ffmpeg>=0.5.1
 python-pptx>=0.6.23
+# Code runner: SQL в ephemeral-схеме PostgreSQL (опционально, если CODE_RUNNER_DATABASE_URL задан)
+psycopg[binary]>=3.2.0

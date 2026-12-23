@@ -21,9 +21,28 @@ def montage_output_path(interview_id: UUID) -> Path:
     return Path(get_settings().recordings_dir) / str(interview_id) / "montage.mp4"
 
 
+def mp4_looks_complete(path: Path, *, min_size: int = 10_000) -> bool:
+    """True только если файл достаточно большой и содержит atom `moov` (иначе плеер видит «пустое» видео)."""
+    try:
+        if not path.is_file() or path.stat().st_size < min_size:
+            return False
+        # moov обычно в конце (или в начале при +faststart); читаем хвост + начало
+        size = path.stat().st_size
+        with path.open("rb") as f:
+            head = f.read(min(256 * 1024, size))
+            if size > 512 * 1024:
+                f.seek(max(0, size - 512 * 1024))
+                tail = f.read()
+            else:
+                tail = b""
+        data = head + tail
+        return b"moov" in data
+    except OSError:
+        return False
+
+
 def montage_is_ready(interview_id: UUID) -> bool:
-    p = montage_output_path(interview_id)
-    return p.is_file() and p.stat().st_size > 10_000
+    return mp4_looks_complete(montage_output_path(interview_id))
 
 
 async def load_montage_inputs(db: AsyncSession, interview_id: UUID) -> tuple[MontageInputs, float | None]:
@@ -57,9 +76,15 @@ async def build_interview_montage(
 
     out = montage_output_path(interview_id)
     force = force_rebuild or getattr(settings, "montage_force_rebuild", False)
-    if out.is_file() and out.stat().st_size > 10_000 and not force:
+    if mp4_looks_complete(out) and not force:
         logger.info("montage already exists: %s", out)
         return out
+    if out.is_file() and not mp4_looks_complete(out):
+        logger.warning("incomplete montage cached at %s — will rebuild", out)
+        try:
+            out.unlink(missing_ok=True)
+        except OSError:
+            pass
 
     try:
         inputs, max_d = await load_montage_inputs(db, interview_id)
@@ -86,9 +111,19 @@ async def build_interview_montage(
             work_dir=work,
             max_duration_sec=max_d,
         )
-        if out.is_file() and out.stat().st_size > 10_000:
+        if mp4_looks_complete(out):
             logger.info("montage ready interview=%s size=%s", interview_id, out.stat().st_size)
             return out
+        if out.is_file():
+            logger.error(
+                "montage incomplete (no moov) interview=%s size=%s — removing",
+                interview_id,
+                out.stat().st_size,
+            )
+            try:
+                out.unlink(missing_ok=True)
+            except OSError:
+                pass
     except Exception:
         logger.exception("montage failed interview=%s", interview_id)
     return None

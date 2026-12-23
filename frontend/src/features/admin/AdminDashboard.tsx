@@ -5,6 +5,7 @@ import {
   PROGRAMMING_LANGUAGES,
   weightSum,
 } from "./competencies";
+import { isRunnableAdminSkill } from "../interview-room/runnableLanguages";
 import {
   FORMAT_DESCRIPTIONS,
   FORMAT_MODE_HINTS,
@@ -656,6 +657,11 @@ export default function AdminDashboard() {
               </>
             )}
           </p>
+          <p className="hint run-capability-hint">
+            ▶ Прогон скрипта в редакторе кандидата доступен для <strong>Python</strong> и{" "}
+            <strong>SQL</strong> (PostgreSQL; Greenplum и др. — в эмуляции PG). Для остальных языков
+            кнопки запуска не будет.
+          </p>
           <table className="comp-table">
             <thead>
               <tr>
@@ -672,10 +678,15 @@ export default function AdminDashboard() {
                     <select value={c.skill} onChange={(e) => updateCompetency(i, "skill", e.target.value)}>
                       {PROGRAMMING_LANGUAGES.map((lang) => (
                         <option key={lang} value={lang}>
-                          {lang}
+                          {isRunnableAdminSkill(lang) ? `${lang} ▶ прогон` : lang}
                         </option>
                       ))}
                     </select>
+                    {isRunnableAdminSkill(c.skill) && (
+                      <span className="run-skill-badge" title="Кандидат сможет запускать код в редакторе">
+                        ▶ прогон
+                      </span>
+                    )}
                   </td>
                   <td>
                     <select value={c.level} onChange={(e) => updateCompetency(i, "level", e.target.value)}>

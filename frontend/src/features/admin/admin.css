@@ -171,6 +171,22 @@
   margin-bottom: 1rem;
 }
 
+.run-capability-hint {
+  padding: 0.65rem 0.8rem;
+  border-radius: var(--radius);
+  border: 1px solid rgba(74, 222, 128, 0.25);
+  background: rgba(74, 222, 128, 0.06);
+}
+
+.run-skill-badge {
+  display: inline-block;
+  margin-left: 0.45rem;
+  font-size: 0.72rem;
+  color: #86efac;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
 .form-grid .full-width {
   grid-column: 1 / -1;
 }

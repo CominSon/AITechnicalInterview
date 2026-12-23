@@ -1,11 +1,16 @@
 import Editor, { OnMount } from "@monaco-editor/react";
 import type { editor } from "monaco-editor";
-import { useCallback, useEffect, useRef } from "react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef } from "react";
 
 export type EditorDecoration = {
   line: number;
   className?: string;
   comment?: string;
+};
+
+export type MonacoWorkspaceHandle = {
+  getSelectedText: () => string;
+  focus: () => void;
 };
 
 type Props = {
@@ -17,15 +22,27 @@ type Props = {
   readOnly?: boolean;
 };
 
-export default function MonacoWorkspace({
-  language,
-  value,
-  onChange,
-  onCursorMove,
-  decorations = [],
-  readOnly = false,
-}: Props) {
+const MonacoWorkspace = forwardRef<MonacoWorkspaceHandle, Props>(function MonacoWorkspace(
+  { language, value, onChange, onCursorMove, decorations = [], readOnly = false },
+  ref
+) {
   const editorRef = useRef<editor.IStandaloneCodeEditor | null>(null);
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      getSelectedText: () => {
+        const ed = editorRef.current;
+        if (!ed) return "";
+        const model = ed.getModel();
+        const sel = ed.getSelection();
+        if (!model || !sel || sel.isEmpty()) return "";
+        return model.getValueInRange(sel);
+      },
+      focus: () => editorRef.current?.focus(),
+    }),
+    []
+  );
 
   const handleMount: OnMount = (ed) => {
     editorRef.current = ed;
@@ -88,10 +105,12 @@ export default function MonacoWorkspace({
         }}
       />
       <style>{`
-        .monaco-wrap { height: 100%; min-height: 360px; border-radius: var(--radius); overflow: hidden; border: 1px solid var(--border); }
+        .monaco-wrap { height: 100%; min-height: 0; border-radius: var(--radius); overflow: hidden; border: 1px solid var(--border); }
         .ai-line-highlight { background: rgba(167, 139, 250, 0.12) !important; }
         .ai-inline-comment { color: var(--ai) !important; font-style: italic; }
       `}</style>
     </div>
   );
-}
+});
+
+export default MonacoWorkspace;

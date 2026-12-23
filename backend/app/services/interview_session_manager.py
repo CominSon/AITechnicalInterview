@@ -793,6 +793,10 @@ class InterviewSessionManager:
             payload,
             substantive=candidate_answer_is_substantive(answer_text),
         )
+        # Критично для SQLite: не держать write-lock на время LLM (иначе чанки записи
+        # и мини-тест ловят «database is locked», а UI зависает на доп. тесте).
+        await db.commit()
+        await db.refresh(interview)
 
         try:
             turn = await self.orchestrator.next_interview_turn(ctx, payload, answer_type)

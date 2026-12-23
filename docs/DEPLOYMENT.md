@@ -60,20 +60,32 @@ npm run dev
 
 ---
 
-## VPS (будущее)
+## VPS (текущий прод)
 
-1. **Один VPS (4–8 GB RAM):** docker-compose + Caddy (TLS), тома для PG и записей.
-2. **Записи:** MinIO/S3 вместо локальной папки.
-3. **Whisper:** отдельный GPU-сервер для STT (опционально).
-4. **Масштаб:** несколько реплик API + Redis pub/sub для WebSocket; managed PostgreSQL.
-5. **Kubernetes** — только при высокой нагрузке; для MVP достаточно compose/systemd.
+Сейчас приложение уже стоит на VPS:
+
+- домен `aiinterviewmvp.ru`, nginx + Let’s Encrypt
+- статика: `/opt/interview/frontend/dist`
+- API: systemd `interview-api`, uvicorn `127.0.0.1:8000`, один воркер
+- основная БД: SQLite `/opt/interview/data/interview.db`
+- SQL runner: PostgreSQL, БД `code_runner`
+- записи: `/opt/interview/recordings`
+- секреты: `/opt/interview/.env`
+
+Машина: 2 vCPU, ~2 ГБ RAM, swap 2 ГБ, диск 38 ГБ. Для MVP этого достаточно на 1–2 параллельных интервью.
+
+### Возможное развитие
+
+1. Больше RAM/CPU, вынести записи в S3.
+2. Основную БД перевести на PostgreSQL.
+3. Несколько реплик API + Redis для WebSocket.
+4. Отдельный sandbox для прогона кода.
 
 ### Схема на VPS
 
 ```
-Интернет → Caddy (TLS) → статика frontend + прокси /api, /ws → FastAPI
-                      → PostgreSQL
-                      → S3 для записей
+Интернет → nginx (TLS) → статика frontend + прокси /api, /ws → FastAPI
+                       → SQLite (интервью)
+                       → PostgreSQL code_runner (SQL кандидата)
+                       → диск для записей
 ```
-
-Бэкапы: ежедневный дамп PG + репликация bucket записей.
